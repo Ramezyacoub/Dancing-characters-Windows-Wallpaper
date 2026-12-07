@@ -746,8 +746,8 @@
 
     if (settings.mode === 'mouse' && mouseWorld) {
       danceBlend = dancing ? Math.min(1, danceBlend + dt * 3.0) : Math.max(0, danceBlend - dt * 2.5);
-      mouseWorld.step(dt, m, cursor);
-      return dancing;
+      const mouseActive = mouseWorld.step(dt, m, cursor);
+      return dancing || mouseActive;
     }
 
     if (dancing) {

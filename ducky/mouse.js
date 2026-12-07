@@ -5,8 +5,8 @@
 // zero memory is allocated inside the animation loop.
 
 window.DuckyMouseRenderer = (function () {
-  const ANGLE_BINS = 32;
-  const BALADI_FRAMES = 16;
+  const ANGLE_BINS = 48;    // 7.5 deg per bin for silky-smooth turning & reversals
+  const BALADI_FRAMES = 24; // 24 smooth hip-shake & arm-swing frames
 
   const PALETTES = [
     {
@@ -72,7 +72,7 @@ window.DuckyMouseRenderer = (function () {
 
   const mouseCache = new Map();
   const baladiCache = new Map();
-  const MAX_CACHE = 1800;
+  const MAX_CACHE = 4500;
 
   function distToSeg(px, py, ax, ay, bx, by) {
     const dx = bx - ax;
@@ -399,11 +399,19 @@ window.DuckyMouseRenderer = (function () {
     const aBin = quantizeAngle(angle);
     const rId = ROLE_IDS[role] || 0;
     const tBit = tailBit ? 1 : 0;
-    const key = (pIdx << 15) | (rId << 12) | (sPx << 6) | (aBin << 1) | tBit;
+    const key = (pIdx << 16) | (rId << 13) | (sPx << 7) | (aBin << 1) | tBit;
 
     let sp = mouseCache.get(key);
     if (!sp) {
-      if (mouseCache.size >= MAX_CACHE) mouseCache.clear();
+      if (mouseCache.size >= MAX_CACHE) {
+        // Evict oldest 20% cleanly instead of clearing the entire cache!
+        const delCount = Math.floor(MAX_CACHE * 0.2);
+        const iter = mouseCache.keys();
+        for (let i = 0; i < delCount; i++) {
+          const k = iter.next().value;
+          if (k !== undefined) mouseCache.delete(k);
+        }
+      }
       sp = renderMouseSprite(PALETTES[pIdx], sPx, aBin, role || 'normal', tBit);
       mouseCache.set(key, sp);
     }
@@ -416,11 +424,11 @@ window.DuckyMouseRenderer = (function () {
     let norm = beatPhase % 1;
     if (norm < 0) norm += 1;
     const fIdx = Math.floor(norm * BALADI_FRAMES) % BALADI_FRAMES;
-    const key = (pIdx << 10) | (sPx << 4) | fIdx;
+    const key = (pIdx << 11) | (sPx << 5) | fIdx;
 
     let sp = baladiCache.get(key);
     if (!sp) {
-      if (baladiCache.size >= 400) baladiCache.clear();
+      if (baladiCache.size >= 600) baladiCache.clear();
       sp = renderBaladiSprite(PALETTES[pIdx], sPx, fIdx);
       baladiCache.set(key, sp);
     }

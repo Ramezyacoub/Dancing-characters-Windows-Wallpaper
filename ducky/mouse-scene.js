@@ -34,7 +34,166 @@ window.DuckyMouseScene = (function () {
     }
   }
 
+  // Pre-render the Dual-Cone Party Tower Speaker + DJ Wall onto an offscreen canvas
+  // so drawDjRig() is a single instant ctx.drawImage() instead of ~900 fillRect() calls per frame!
+  function buildDjRigSprite(active, frameIdx, totalFrames) {
+    const W = 68;
+    const H = 88;
+    const rx = 20; // local origin matching old drawDjRig (rx, ry)
+    const ry = 46;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    ctx.imageSmoothingEnabled = false;
+
+    const phase = totalFrames > 0 ? (frameIdx / totalFrames) : 0;
+    const pump = active ? (0.5 + 0.5 * Math.sin(phase * Math.PI * 2)) : 0;
+
+    // --- PART A: DUAL-CONE PARTY TOWER SPEAKER ---
+    const sx = rx - 1;
+    const sy = ry - 25;
+    ctx.fillStyle = 'rgba(10, 6, 12, 0.42)';
+    ctx.fillRect(sx - 10, sy - 15, 24, 34);
+    ctx.fillStyle = '#12151c';
+    ctx.fillRect(sx - 11, sy - 17, 22, 33);
+    ctx.fillStyle = '#3d4558';
+    ctx.fillRect(sx - 10, sy - 16, 20, 4);
+    ctx.fillStyle = '#525c74';
+    ctx.fillRect(sx - 9, sy - 15, 18, 2);
+    ctx.fillStyle = '#1d222e';
+    ctx.fillRect(sx - 10, sy - 12, 20, 27);
+    ctx.fillStyle = '#252b3a';
+    ctx.fillRect(sx - 9, sy - 11, 18, 25);
+    ctx.fillStyle = '#9aa6be';
+    ctx.fillRect(sx - 9, sy - 11, 2, 2);
+    ctx.fillRect(sx + 7, sy - 11, 2, 2);
+    ctx.fillRect(sx - 9, sy + 12, 2, 2);
+    ctx.fillRect(sx + 7, sy + 12, 2, 2);
+
+    drawPixelCircle(ctx, sx, sy - 6.5, 3.8 + pump * 0.35, '#161a24', active ? '#6cf2ff' : '#7b869e');
+    drawPixelCircle(ctx, sx, sy - 6.5, 2.5, '#2c3344', null);
+    drawPixelCircle(ctx, sx, sy - 6.5, 1.3, active ? '#e6fbff' : '#8e9ab2', null);
+
+    drawPixelCircle(ctx, sx, sy + 4.8, 6.6 + pump * 0.85, '#141822', active ? '#ff4488' : '#8590a8');
+    drawPixelCircle(ctx, sx, sy + 4.8, 4.9, '#2d3446', '#465068');
+    drawPixelCircle(ctx, sx, sy + 4.8, 2.9, '#11141c', null);
+    drawPixelCircle(ctx, sx - 0.6, sy + 4.2, 1.5, active ? '#ffd852' : '#707b94', null);
+
+    ctx.fillStyle = '#0c0e14';
+    ctx.fillRect(sx - 4, sy + 12, 8, 2);
+    ctx.fillStyle = active ? '#3eff7a' : '#5c2830';
+    ctx.fillRect(sx + 5, sy + 12, 2, 2);
+
+    if (active) {
+      const waveShift = pump * 3.2;
+      drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 6.5, 'rgba(92, 245, 255, 0.94)');
+      drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 11.0, 'rgba(255, 108, 210, 0.84)');
+      drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 15.5, 'rgba(255, 232, 92, 0.70)');
+    }
+
+    // --- PART B: BIG DJ WALL & DUAL ROUND TURNTABLE BOOTH ---
+    ctx.fillStyle = 'rgba(10, 6, 12, 0.42)';
+    ctx.fillRect(rx - 11, ry - 5, 26, 40);
+    ctx.fillStyle = '#161922';
+    ctx.fillRect(rx - 13, ry - 7, 26, 40);
+    ctx.fillStyle = '#2a3040';
+    ctx.fillRect(rx - 11, ry - 5, 22, 36);
+
+    ctx.fillStyle = '#12151e';
+    ctx.fillRect(rx + 8, ry - 4, 4, 34);
+    const eqColors = ['#ff3864', '#ff9824', '#ffe438', '#38e878', '#28d8ff', '#b854ff'];
+    for (let i = 0; i < 6; i++) {
+      const ey = Math.round(ry - 3 + i * 5.5);
+      if (active) {
+        const barW = 2 + Math.floor((Math.sin(phase * Math.PI * 2 + i * 1.2) * 0.5 + 0.5) * 2.5 + pump * 0.8);
+        ctx.fillStyle = eqColors[i];
+        ctx.fillRect(rx + 8, ey, Math.min(4, barW), 4);
+      } else {
+        ctx.fillStyle = '#363d4e';
+        ctx.fillRect(rx + 8, ey, 2, 4);
+      }
+    }
+
+    ctx.fillStyle = '#141720';
+    ctx.fillRect(rx - 9, ry - 3, 14, 14);
+    drawPixelCircle(ctx, rx - 2, ry + 4, 5.2, '#0e1016', '#3a4256');
+    drawPixelCircle(ctx, rx - 2, ry + 4, 2.0, active ? '#ff4466' : '#788296', null);
+    if (active) {
+      const spA = phase * Math.PI * 2;
+      ctx.fillStyle = '#98f5ff';
+      ctx.fillRect(Math.round(rx - 2 + Math.cos(spA) * 3.5), Math.round(ry + 4 + Math.sin(spA) * 3.5), 2, 1);
+    }
+
+    ctx.fillStyle = '#1b1f2a';
+    ctx.fillRect(rx - 9, ry + 12, 14, 4);
+    ctx.fillStyle = active ? '#38ff88' : '#4a5264'; ctx.fillRect(rx - 7, ry + 13, 2, 2);
+    ctx.fillStyle = active ? '#ffe438' : '#4a5264'; ctx.fillRect(rx - 3, ry + 13, 2, 2);
+    ctx.fillStyle = active ? '#ff4488' : '#4a5264'; ctx.fillRect(rx + 1, ry + 13, 2, 2);
+
+    ctx.fillStyle = '#141720';
+    ctx.fillRect(rx - 9, ry + 17, 14, 14);
+    drawPixelCircle(ctx, rx - 2, ry + 24, 5.2, '#0e1016', '#3a4256');
+    drawPixelCircle(ctx, rx - 2, ry + 24, 2.0, active ? '#28d8ff' : '#788296', null);
+    if (active) {
+      const spB = -phase * Math.PI * 2;
+      ctx.fillStyle = '#ffe478';
+      ctx.fillRect(Math.round(rx - 2 + Math.cos(spB) * 3.5), Math.round(ry + 24 + Math.sin(spB) * 3.5), 2, 1);
+    }
+
+    return { canvas: c, ox: rx, oy: ry };
+  }
+
+  // Pre-render 12 spinning mirror-faceted pixel Disco Ball frames!
+  function buildDiscoBallFrames() {
+    const frames = [];
+    const dim = 30;
+    const cx = 15;
+    const cy = 15;
+    const R = 10;
+    const tileCols = ['#ffffff', '#a8f6ff', '#ff8ce6', '#fff29c', '#8ea6c8', '#526282'];
+
+    for (let f = 0; f < 12; f++) {
+      const c = document.createElement('canvas');
+      c.width = dim;
+      c.height = dim;
+      const ctx = c.getContext('2d');
+      ctx.imageSmoothingEnabled = false;
+
+      drawPixelCircle(ctx, cx, cy, 13, 'rgba(180, 238, 255, 0.24)', null);
+
+      for (let dy = -R; dy <= R; dy++) {
+        for (let dx = -R; dx <= R; dx++) {
+          if (dx * dx + dy * dy <= R * R) {
+            const gx = Math.floor((dx + R + f) / 3);
+            const gy = Math.floor((dy + R) / 3);
+            const isGrout = ((dx + R + f) % 3 === 0) || ((dy + R) % 3 === 0);
+            if (isGrout) {
+              ctx.fillStyle = '#2c3448';
+            } else if (dx * dx + dy * dy < 16 && dx < 2 && dy < 2) {
+              ctx.fillStyle = '#ffffff';
+            } else {
+              ctx.fillStyle = tileCols[((gx * 3 + gy * 5) % tileCols.length + tileCols.length) % tileCols.length];
+            }
+            ctx.fillRect(cx + dx, cy + dy, 1, 1);
+          }
+        }
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx - 6, cy - 4, 3, 1); ctx.fillRect(cx - 5, cy - 5, 1, 3);
+      ctx.fillRect(cx + 4, cy + 2, 3, 1); ctx.fillRect(cx + 5, cy + 1, 1, 3);
+      frames.push(c);
+    }
+    return frames;
+  }
+
   function createMouseScene() {
+    // Pre-rendered cached sprites (built once at startup, drawn in <0.1ms per frame!)
+    const djRigOff = buildDjRigSprite(false, 0, 1);
+    const djRigOnFrames = [];
+    for (let i = 0; i < 6; i++) djRigOnFrames.push(buildDjRigSprite(true, i, 6));
+    const discoBallFrames = buildDiscoBallFrames();
+
     let W = 0;
     let H = 0;
     let houseCanvas = null;
@@ -525,114 +684,19 @@ window.DuckyMouseScene = (function () {
       }
     }
 
-    // Draw the redesigned Dual-Cone Party Tower Speaker + Round-Platter DJ Wall!
+    // Instant cached drawImage for the Dual-Cone Party Tower Speaker + DJ Wall!
     function drawDjRig(ctx, x, y, active, pulse) {
-      if (x < -28) return; // completely hidden off-screen to the left!
+      if (x < -28) return;
       const rx = Math.round(x);
       const ry = Math.round(y);
-      const pump = active ? (pulse || 0) : 0;
-
-      // --- PART A: DUAL-CONE PARTY TOWER SPEAKER (top unit) ---
-      const sx = rx - 1;
-      const sy = ry - 25;
-      ctx.fillStyle = 'rgba(10, 6, 12, 0.42)';
-      ctx.fillRect(sx - 10, sy - 15, 24, 34);
-      ctx.fillStyle = '#12151c';
-      ctx.fillRect(sx - 11, sy - 17, 22, 33);
-      // 3D beveled top lid
-      ctx.fillStyle = '#3d4558';
-      ctx.fillRect(sx - 10, sy - 16, 20, 4);
-      ctx.fillStyle = '#525c74';
-      ctx.fillRect(sx - 9, sy - 15, 18, 2);
-      // Front baffle
-      ctx.fillStyle = '#1d222e';
-      ctx.fillRect(sx - 10, sy - 12, 20, 27);
-      ctx.fillStyle = '#252b3a';
-      ctx.fillRect(sx - 9, sy - 11, 18, 25);
-      // Silver corner bolts
-      ctx.fillStyle = '#9aa6be';
-      ctx.fillRect(sx - 9, sy - 11, 2, 2);
-      ctx.fillRect(sx + 7, sy - 11, 2, 2);
-      ctx.fillRect(sx - 9, sy + 12, 2, 2);
-      ctx.fillRect(sx + 7, sy + 12, 2, 2);
-
-      // Top round tweeter cone
-      drawPixelCircle(ctx, sx, sy - 6.5, 3.8 + pump * 0.35, '#161a24', active ? '#6cf2ff' : '#7b869e');
-      drawPixelCircle(ctx, sx, sy - 6.5, 2.5, '#2c3344', null);
-      drawPixelCircle(ctx, sx, sy - 6.5, 1.3, active ? '#e6fbff' : '#8e9ab2', null);
-
-      // Bottom big pumping round subwoofer cone!
-      drawPixelCircle(ctx, sx, sy + 4.8, 6.6 + pump * 0.85, '#141822', active ? '#ff4488' : '#8590a8');
-      drawPixelCircle(ctx, sx, sy + 4.8, 4.9, '#2d3446', '#465068');
-      drawPixelCircle(ctx, sx, sy + 4.8, 2.9, '#11141c', null);
-      drawPixelCircle(ctx, sx - 0.6, sy + 4.2, 1.5, active ? '#ffd852' : '#707b94', null);
-
-      // Bass port & power LED
-      ctx.fillStyle = '#0c0e14';
-      ctx.fillRect(sx - 4, sy + 12, 8, 2);
-      ctx.fillStyle = active ? '#3eff7a' : '#5c2830';
-      ctx.fillRect(sx + 5, sy + 12, 2, 2);
-
-      // Curved pulsing soundwave arcs ')))' shooting toward the dance floor!
-      if (active) {
-        const waveShift = pump * 3.2;
-        drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 6.5, 'rgba(92, 245, 255, 0.94)');
-        drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 11.0, 'rgba(255, 108, 210, 0.84)');
-        drawSoundArc(ctx, sx + 8 + waveShift, sy + 1, 15.5, 'rgba(255, 232, 92, 0.70)');
+      let sprite;
+      if (!active) {
+        sprite = djRigOff;
+      } else {
+        const idx = (Math.floor(time * 8 + (pulse || 0) * 2)) % djRigOnFrames.length;
+        sprite = djRigOnFrames[idx];
       }
-
-      // --- PART B: BIG DJ WALL & DUAL ROUND TURNTABLE BOOTH (bottom unit) ---
-      ctx.fillStyle = 'rgba(10, 6, 12, 0.42)';
-      ctx.fillRect(rx - 11, ry - 5, 26, 40);
-      ctx.fillStyle = '#161922';
-      ctx.fillRect(rx - 13, ry - 7, 26, 40);
-      ctx.fillStyle = '#2a3040';
-      ctx.fillRect(rx - 11, ry - 5, 22, 36);
-
-      // Glowing rainbow equalizer LED bars facing the dance floor!
-      ctx.fillStyle = '#12151e';
-      ctx.fillRect(rx + 8, ry - 4, 4, 34);
-      const eqColors = ['#ff3864', '#ff9824', '#ffe438', '#38e878', '#28d8ff', '#b854ff'];
-      for (let i = 0; i < 6; i++) {
-        const ey = Math.round(ry - 3 + i * 5.5);
-        if (active) {
-          const barW = 2 + Math.floor((Math.sin(time * 12 + i * 1.3) * 0.5 + 0.5) * 2.5 + pump);
-          ctx.fillStyle = eqColors[i];
-          ctx.fillRect(rx + 8, ey, Math.min(4, barW), 4);
-        } else {
-          ctx.fillStyle = '#363d4e';
-          ctx.fillRect(rx + 8, ey, 2, 4);
-        }
-      }
-
-      // Top round vinyl turntable
-      ctx.fillStyle = '#141720';
-      ctx.fillRect(rx - 9, ry - 3, 14, 14);
-      drawPixelCircle(ctx, rx - 2, ry + 4, 5.2, '#0e1016', '#3a4256');
-      drawPixelCircle(ctx, rx - 2, ry + 4, 2.0, active ? '#ff4466' : '#788296', null);
-      if (active) {
-        const spA = time * 8;
-        ctx.fillStyle = '#98f5ff';
-        ctx.fillRect(Math.round(rx - 2 + Math.cos(spA) * 3.5), Math.round(ry + 4 + Math.sin(spA) * 3.5), 2, 1);
-      }
-
-      // Mixer cue pads
-      ctx.fillStyle = '#1b1f2a';
-      ctx.fillRect(rx - 9, ry + 12, 14, 4);
-      ctx.fillStyle = active ? '#38ff88' : '#4a5264'; ctx.fillRect(rx - 7, ry + 13, 2, 2);
-      ctx.fillStyle = active ? '#ffe438' : '#4a5264'; ctx.fillRect(rx - 3, ry + 13, 2, 2);
-      ctx.fillStyle = active ? '#ff4488' : '#4a5264'; ctx.fillRect(rx + 1, ry + 13, 2, 2);
-
-      // Bottom round vinyl turntable
-      ctx.fillStyle = '#141720';
-      ctx.fillRect(rx - 9, ry + 17, 14, 14);
-      drawPixelCircle(ctx, rx - 2, ry + 24, 5.2, '#0e1016', '#3a4256');
-      drawPixelCircle(ctx, rx - 2, ry + 24, 2.0, active ? '#28d8ff' : '#788296', null);
-      if (active) {
-        const spB = -time * 7;
-        ctx.fillStyle = '#ffe478';
-        ctx.fillRect(Math.round(rx - 2 + Math.cos(spB) * 3.5), Math.round(ry + 24 + Math.sin(spB) * 3.5), 2, 1);
-      }
+      ctx.drawImage(sprite.canvas, rx - sprite.ox, ry - sprite.oy);
     }
 
     function drawBackground(ctx) {
@@ -861,34 +925,9 @@ window.DuckyMouseScene = (function () {
         ctx.fillRect(bx, 0, 1, by - 10);
       }
 
-      // Soft bright halo behind disco ball
-      drawPixelCircle(ctx, bx, by, 13, 'rgba(180, 238, 255, 0.24)', null);
-
-      // Spinning mirror-faceted pixel Disco Ball!
-      const R = 10;
-      const spinOff = Math.floor(time * 6);
-      const tileCols = ['#ffffff', '#a8f6ff', '#ff8ce6', '#fff29c', '#8ea6c8', '#526282'];
-      for (let dy = -R; dy <= R; dy++) {
-        for (let dx = -R; dx <= R; dx++) {
-          if (dx * dx + dy * dy <= R * R) {
-            const gx = Math.floor((dx + R + spinOff) / 3);
-            const gy = Math.floor((dy + R) / 3);
-            const isGrout = ((dx + R + spinOff) % 3 === 0) || ((dy + R) % 3 === 0);
-            if (isGrout) {
-              ctx.fillStyle = '#2c3448';
-            } else if (dx * dx + dy * dy < 16 && dx < 2 && dy < 2) {
-              ctx.fillStyle = '#ffffff';
-            } else {
-              ctx.fillStyle = tileCols[((gx * 3 + gy * 5) % tileCols.length + tileCols.length) % tileCols.length];
-            }
-            ctx.fillRect(bx + dx, by + dy, 1, 1);
-          }
-        }
-      }
-      // Sparkle glints
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(bx - 6, by - 4, 3, 1); ctx.fillRect(bx - 5, by - 5, 1, 3);
-      ctx.fillRect(bx + 4, by + 2, 3, 1); ctx.fillRect(bx + 5, by + 1, 1, 3);
+      // Single instant cached drawImage for the spinning pixel Disco Ball!
+      const ballFrame = discoBallFrames[Math.floor(time * 6) % discoBallFrames.length];
+      ctx.drawImage(ballFrame, bx - 15, by - 15);
     }
 
     function drawOverlay(ctx) {

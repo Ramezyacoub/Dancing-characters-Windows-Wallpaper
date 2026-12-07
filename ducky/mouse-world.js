@@ -38,6 +38,7 @@ window.DuckyMouseWorld = (function () {
     let forcedMove = null;
     let danceTime = 0;
     let beatPulse = 0;
+    let smoothPulse = 0;
     let baladiPhase = 0;
     let wasDancing = false;
     let simTime = 0;
@@ -47,7 +48,8 @@ window.DuckyMouseWorld = (function () {
     const djRig = {
       state: 'hidden-left',
       x: -34,
-      y: 120
+      y: 120,
+      vx: 0
     };
 
     const holeOccupied = [false, false, false, false];
@@ -128,7 +130,11 @@ window.DuckyMouseWorld = (function () {
           hidden: isHiddenStart,
           x: a.rug.cx,
           y: a.rug.cy,
+          vx: 0,
+          vy: 0,
           angle: 0,
+          renderWiggle: 0,
+          turnSign: (i % 2 === 0) ? 1 : -1,
           // Noticeably calmer, natural scurrying speed so movements are clear and fun to watch!
           speed: 27 + (i % 4) * 2.5,
           tailPhase: Math.random() * Math.PI * 2,
@@ -153,6 +159,7 @@ window.DuckyMouseWorld = (function () {
       djRig.state = 'hidden-left';
       djRig.x = a.djHidden.x;
       djRig.y = a.djHidden.y;
+      djRig.vx = 0;
     }
 
     function resize(w, h) {
@@ -196,21 +203,81 @@ window.DuckyMouseWorld = (function () {
       scene.setTheme(themeName);
     }
 
-    function moveToward(m, tx, ty, speed, dt) {
+    // Smooth, flexible velocity-inertia steering with organic curved reversals.
+    // Instead of snapping 180 deg or sliding backward tail-first, mice ease into a tight
+    // curved U-turn along their turning nose and accelerate smoothly out of the reversal.
+    function steerMouse(m, tx, ty, maxSpeed, dt, faceAngle, useFaceAngle, accelRate, turnRate) {
       const dx = tx - m.x;
       const dy = ty - m.y;
       const dist = Math.hypot(dx, dy);
-      if (dist > 1.5) {
-        m.angle = lerpAngle(m.angle, Math.atan2(dy, dx), Math.min(1, 9 * dt));
-        const stepDist = Math.min(dist, speed * dt);
-        m.x += (dx / dist) * stepDist;
-        m.y += (dy / dist) * stepDist;
-        m.tailPhase += dt * (7 + speed * 0.1);
-        return false;
+
+      const accel = accelRate || 7.2;
+      const turn = turnRate || 8.5;
+      const velBlend = 1 - Math.exp(-accel * dt);
+      const angBlend = 1 - Math.exp(-turn * dt);
+
+      // Smooth blend between travel-facing (far) and formation-facing (near target)
+      let faceBlend = 0;
+      if (useFaceAngle) {
+        if (dist <= 10) faceBlend = 1;
+        else if (dist < 28) {
+          const u = (dist - 10) / 18;
+          faceBlend = 1 - (u * u * (3 - 2 * u)); // smoothstep 1 -> 0
+        }
       }
-      m.x = tx;
-      m.y = ty;
-      return true;
+
+      let desiredVx = 0;
+      let desiredVy = 0;
+
+      if (dist > 0.35) {
+        const moveAng = Math.atan2(dy, dx);
+        let diff = wrapAngle(moveAng - m.angle);
+
+        // Break exact 180 deg reversal symmetry consistently per mouse so it curves cleanly
+        if (Math.abs(diff) > 2.65) {
+          diff = m.turnSign * Math.abs(diff);
+        }
+
+        const arriveSpeed = Math.min(maxSpeed, dist * 3.8);
+
+        if (faceBlend > 0.55) {
+          // Already settled in formation slot (e.g. Baladi ring): glide smoothly along target
+          // while softly keeping face oriented to formation angle
+          desiredVx = (dx / dist) * arriveSpeed;
+          desiredVy = (dy / dist) * arriveSpeed;
+          m.angle = wrapAngle(m.angle + wrapAngle(faceAngle - m.angle) * angBlend);
+        } else {
+          // Travelling or curving through a reversal: rotate smoothly and drive mostly along nose!
+          m.angle = wrapAngle(m.angle + diff * angBlend);
+          if (faceBlend > 0.01) {
+            m.angle = wrapAngle(m.angle + wrapAngle(faceAngle - m.angle) * angBlend * faceBlend);
+          }
+
+          // Slow smoothly into tight turns (>90 deg) and accelerate flexibly out of the curve
+          const absDiff = Math.abs(diff);
+          const turnEase = 0.32 + 0.68 * Math.max(0, Math.cos(absDiff * 0.5));
+          const sp = arriveSpeed * turnEase;
+
+          // Blend nose-forward arc (gives supple curved U-turns!) with direct pull (prevents orbiting)
+          const arcWeight = dist > 8 ? 0.72 : 0.25;
+          const dirWeight = 1 - arcWeight;
+          desiredVx = (Math.cos(m.angle) * arcWeight + (dx / dist) * dirWeight) * sp;
+          desiredVy = (Math.sin(m.angle) * arcWeight + (dy / dist) * dirWeight) * sp;
+        }
+      } else if (useFaceAngle) {
+        m.angle = wrapAngle(m.angle + wrapAngle(faceAngle - m.angle) * angBlend);
+      }
+
+      m.vx += (desiredVx - m.vx) * velBlend;
+      m.vy += (desiredVy - m.vy) * velBlend;
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+
+      const curSpeed = Math.hypot(m.vx, m.vy);
+      if (curSpeed > 2.5) {
+        m.tailPhase += dt * (5.5 + curSpeed * 0.14);
+      }
+      return dist <= 5.5;
     }
 
     function getCarrierGrip(slot) {
@@ -225,6 +292,7 @@ window.DuckyMouseWorld = (function () {
       const c0 = mice[8];
       const c1 = mice[9];
       const djMouse = mice[7];
+      const turnEase = 1 - Math.exp(-7.5 * dt);
 
       if (dancing) {
         if (djRig.state === 'hidden-left' || djRig.state === 'returning-fetch' || djRig.state === 'returning') {
@@ -237,6 +305,9 @@ window.DuckyMouseWorld = (function () {
               helper.hidden = false;
               helper.x = hl.exitX;
               helper.y = hl.exitY;
+              helper.vx = 0;
+              helper.vy = 0;
+              helper.angle = Math.atan2(a.djStage.y - hl.exitY, Math.max(12, djRig.x + 18) - hl.exitX);
               scene.spawnDust(hl.exitX, hl.exitY, '#e8d4a8');
             }
           }
@@ -246,6 +317,7 @@ window.DuckyMouseWorld = (function () {
           if (djRig.x <= a.djHidden.x + 2) {
             djRig.state = 'hidden-left';
             djRig.x = a.djHidden.x;
+            djRig.vx = 0;
           } else {
             djRig.state = 'returning-fetch';
           }
@@ -253,61 +325,110 @@ window.DuckyMouseWorld = (function () {
       }
 
       if (djRig.state === 'fetching') {
-        // 2 carrier mice walk to the left edge to grab the hidden DJ Wall & Speaker!
+        // 2 carrier mice curve smoothly to the left edge to grab the hidden DJ Wall & Speaker!
         const targetX = Math.max(12, djRig.x + 18);
-        const r0 = c0 ? moveToward(c0, targetX, djRig.y - 20, 48, dt) : true;
-        const r1 = c1 ? moveToward(c1, targetX, djRig.y + 20, 48, dt) : true;
+        const r0 = c0 ? steerMouse(c0, targetX, djRig.y - 20, 48, dt, 0, true, 8.0, 9.0) : true;
+        const r1 = c1 ? steerMouse(c1, targetX, djRig.y + 20, 48, dt, 0, true, 8.0, 9.0) : true;
         if (djMouse) {
-          moveToward(djMouse, Math.max(14, djRig.x - 16), djRig.y + 8, 44, dt);
+          djMouse.renderWiggle = 0;
+          steerMouse(djMouse, Math.max(14, djRig.x - 16), djRig.y + 8, 44, dt, 0, true, 7.5, 8.5);
         }
+        if (c0) c0.renderWiggle = 0;
+        if (c1) c1.renderWiggle = 0;
         if (r0 && r1) {
           djRig.state = 'pulling-in';
         }
       } else if (djRig.state === 'pulling-in') {
-        // 2 carrier mice pull the big DJ Wall & Speaker steadily from left edge to Persian rug!
-        const pullSpeed = 36;
-        djRig.x = Math.min(a.djStage.x, djRig.x + pullSpeed * dt);
+        // 2 carrier mice pull the big DJ Wall & Speaker smoothly from left edge to Persian rug!
+        const distLeft = a.djStage.x - djRig.x;
+        const targetVx = Math.min(36, Math.max(10, distLeft * 2.4));
+        djRig.vx += (targetVx - djRig.vx) * (1 - Math.exp(-6.5 * dt));
+        djRig.x = Math.min(a.djStage.x, djRig.x + djRig.vx * dt);
         djRig.y = a.djStage.y;
         const g0 = getCarrierGrip(0);
         const g1 = getCarrierGrip(1);
-        if (c0) { c0.x = g0.x; c0.y = g0.y; c0.angle = 0; c0.tailPhase += dt * 11; }
-        if (c1) { c1.x = g1.x; c1.y = g1.y; c1.angle = 0; c1.tailPhase += dt * 11; }
+        const gripBlend = 1 - Math.exp(-12 * dt);
+        if (c0) {
+          c0.x += (g0.x - c0.x) * gripBlend;
+          c0.y += (g0.y - c0.y) * gripBlend;
+          c0.vx = djRig.vx;
+          c0.vy = 0;
+          c0.angle = lerpAngle(c0.angle, 0, turnEase);
+          c0.renderWiggle = Math.sin(simTime * 10) * 0.08;
+          c0.tailPhase += dt * 10;
+        }
+        if (c1) {
+          c1.x += (g1.x - c1.x) * gripBlend;
+          c1.y += (g1.y - c1.y) * gripBlend;
+          c1.vx = djRig.vx;
+          c1.vy = 0;
+          c1.angle = lerpAngle(c1.angle, 0, turnEase);
+          c1.renderWiggle = Math.sin(simTime * 10 + 1.5) * 0.08;
+          c1.tailPhase += dt * 10;
+        }
         if (djMouse) {
-          moveToward(djMouse, Math.max(12, djRig.x - 18), djRig.y + 10, 44, dt);
-          djMouse.angle = lerpAngle(djMouse.angle, 0, Math.min(1, 8 * dt));
+          djMouse.renderWiggle = 0;
+          steerMouse(djMouse, Math.max(12, djRig.x - 18), djRig.y + 10, 44, dt, 0, true, 7.5, 8.5);
         }
         if (Math.random() < dt * 6) {
           scene.spawnDust(Math.max(4, djRig.x - 6), djRig.y + (Math.random() - 0.5) * 40, '#e8d4a8');
         }
         if (djRig.x >= a.djStage.x - 0.5) {
           djRig.x = a.djStage.x;
+          djRig.vx = 0;
           djRig.state = 'active';
           scene.spawnDiscoRing(a.rug.cx + 12, a.rug.cy);
         }
       } else if (djRig.state === 'active') {
         // DJ Mouse stands right behind the glowing dual vinyl turntables spinning records!
         if (djMouse) {
-          const arrived = moveToward(djMouse, djRig.x - 18, djRig.y + 10, 46, dt);
+          const arrived = steerMouse(djMouse, djRig.x - 18, djRig.y + 10, 46, dt, 0, true, 8.0, 9.0);
           if (arrived) {
-            djMouse.angle = Math.sin(danceTime * 8) * 0.22;
-            djMouse.tailPhase += dt * (10 + beatPulse * 10);
+            djMouse.angle = lerpAngle(djMouse.angle, 0, turnEase);
+            djMouse.renderWiggle = Math.sin(danceTime * 7.5) * 0.20;
+            djMouse.tailPhase += dt * (9 + beatPulse * 8);
+          } else {
+            djMouse.renderWiggle = 0;
           }
         }
       } else if (djRig.state === 'returning-fetch') {
-        // Music stopped! 2 carrier mice walk back to grab the DJ rig & return it to the left!
-        const r0 = c0 ? moveToward(c0, djRig.x + 14, djRig.y - 20, 44, dt) : true;
-        const r1 = c1 ? moveToward(c1, djRig.x + 14, djRig.y + 20, 44, dt) : true;
+        // Music stopped! 2 carrier mice walk back smoothly to grab the DJ rig & return it left!
+        const r0 = c0 ? steerMouse(c0, djRig.x + 14, djRig.y - 20, 44, dt, Math.PI, true, 7.5, 8.5) : true;
+        const r1 = c1 ? steerMouse(c1, djRig.x + 14, djRig.y + 20, 44, dt, Math.PI, true, 7.5, 8.5) : true;
+        if (c0) c0.renderWiggle = 0;
+        if (c1) c1.renderWiggle = 0;
         if (r0 && r1) {
           djRig.state = 'returning';
         }
       } else if (djRig.state === 'returning') {
-        // 2 carrier mice push/pull the DJ Wall & Speaker all the way back off-screen to the left!
-        const pushSpeed = 36;
-        djRig.x = Math.max(a.djHidden.x, djRig.x - pushSpeed * dt);
-        if (c0) { c0.x = Math.max(10, djRig.x + 14); c0.y = djRig.y - 20; c0.angle = Math.PI; c0.tailPhase += dt * 11; }
-        if (c1) { c1.x = Math.max(10, djRig.x + 14); c1.y = djRig.y + 20; c1.angle = Math.PI; c1.tailPhase += dt * 11; }
+        // 2 carrier mice smoothly push/pull the DJ Wall & Speaker back off-screen to the left!
+        const distBack = djRig.x - a.djHidden.x;
+        const targetVx = -Math.min(36, Math.max(10, distBack * 2.4));
+        djRig.vx += (targetVx - djRig.vx) * (1 - Math.exp(-6.5 * dt));
+        djRig.x = Math.max(a.djHidden.x, djRig.x + djRig.vx * dt);
+        const gripBlend = 1 - Math.exp(-12 * dt);
+        const cxGrip = Math.max(10, djRig.x + 14);
+        if (c0) {
+          c0.x += (cxGrip - c0.x) * gripBlend;
+          c0.y += ((djRig.y - 20) - c0.y) * gripBlend;
+          c0.vx = djRig.vx;
+          c0.vy = 0;
+          c0.angle = lerpAngle(c0.angle, Math.PI, turnEase);
+          c0.renderWiggle = Math.sin(simTime * 10) * 0.08;
+          c0.tailPhase += dt * 10;
+        }
+        if (c1) {
+          c1.x += (cxGrip - c1.x) * gripBlend;
+          c1.y += ((djRig.y + 20) - c1.y) * gripBlend;
+          c1.vx = djRig.vx;
+          c1.vy = 0;
+          c1.angle = lerpAngle(c1.angle, Math.PI, turnEase);
+          c1.renderWiggle = Math.sin(simTime * 10 + 1.5) * 0.08;
+          c1.tailPhase += dt * 10;
+        }
         if (djRig.x <= a.djHidden.x + 0.5) {
           djRig.x = a.djHidden.x;
+          djRig.vx = 0;
           djRig.state = 'hidden-left';
         }
       }
@@ -359,36 +480,41 @@ window.DuckyMouseWorld = (function () {
       const frac = idx / Math.max(1, total);
       switch (move) {
         case 'Ring': {
-          const ang = frac * Math.PI * 2 + t * 0.65;
-          out.x = cx + Math.cos(ang) * (rug.w * 0.34 + pulse * 4);
-          out.y = cy + Math.sin(ang) * (rug.h * 0.36 + pulse * 3);
+          const ang = frac * Math.PI * 2 + t * 0.62;
+          out.x = cx + Math.cos(ang) * (rug.w * 0.34 + pulse * 3.5);
+          out.y = cy + Math.sin(ang) * (rug.h * 0.36 + pulse * 2.5);
           out.angle = ang + Math.PI * 0.5;
           out.useAngle = true;
           break;
         }
         case 'Wave': {
-          const span = rug.w * 0.92;
-          out.x = cx - span * 0.5 + (total > 1 ? (idx / (total - 1)) * span : 0);
-          out.y = cy + Math.sin(t * 4.2 - idx * 0.65) * (rug.h * 0.34 + pulse * 5);
+          // Gentle horizontal ribbon sway at wave crests so mice curve gracefully instead of snapping 180 deg!
+          const span = rug.w * 0.88;
+          const phase = t * 3.2 - idx * 0.65;
+          out.x = cx - span * 0.5 + (total > 1 ? (idx / (total - 1)) * span : 0) + Math.cos(phase) * 7.5;
+          out.y = cy + Math.sin(phase) * (rug.h * 0.32 + pulse * 4);
           break;
         }
         case 'Conga': {
-          const lt = t * 1.05 - idx * 0.32;
+          const lt = t * 1.0 - idx * 0.32;
           out.x = cx + Math.sin(lt * 0.9) * rug.w * 0.40;
           out.y = cy + Math.sin(lt * 1.8) * rug.h * 0.38;
           break;
         }
         case 'Starburst': {
-          const ang = frac * Math.PI * 2 + t * 0.25;
-          const rad = 0.14 + pulse * 0.28;
+          // Curved flower-petal swoop in and out rather than sharp straight radial reversals
+          const swirl = Math.sin(t * 2.2 + idx * 0.5) * 0.32;
+          const ang = frac * Math.PI * 2 + t * 0.42 + swirl;
+          const rad = 0.16 + pulse * 0.24;
           out.x = cx + Math.cos(ang) * rug.w * rad;
           out.y = cy + Math.sin(ang) * rug.h * rad;
           break;
         }
         case 'Scatter':
         default: {
-          const ang = frac * Math.PI * 2 + Math.floor(beatsInMove / 2) * 0.8;
-          const rMult = 0.42 * (1 - pulse * 0.62) + 0.14 * (pulse * 0.62);
+          // Smooth continuous orbital swoop in and out (zero discontinuous angle teleports!)
+          const ang = frac * Math.PI * 2 + t * 0.55 + Math.sin(t * 1.8 + idx * 0.4) * 0.42;
+          const rMult = 0.39 - pulse * 0.21;
           out.x = cx + Math.cos(ang) * rug.w * rMult;
           out.y = cy + Math.sin(ang) * rug.h * rMult;
           break;
@@ -403,6 +529,9 @@ window.DuckyMouseWorld = (function () {
         const hl = a.holes[m.holeIdx % a.holes.length];
         m.x = hl.x;
         m.y = hl.y;
+        m.vx = 0;
+        m.vy = 0;
+        m.renderWiggle = 0;
         holeOccupied[m.holeIdx % 4] = true;
         return;
       }
@@ -414,16 +543,20 @@ window.DuckyMouseWorld = (function () {
         const cDist = Math.hypot(cdx, cdy);
         if (cDist < 48) {
           m.scareTimer = 1.0;
-          m.angle = Math.atan2(cdy, cdx);
+          const fleeAng = Math.atan2(cdy, cdx);
+          m.angle = lerpAngle(m.angle, fleeAng, 0.55);
           scene.spawnDust(m.x, m.y, '#e8d4a8');
         }
       }
 
       if (m.scareTimer > 0) {
         m.scareTimer -= dt;
+        m.renderWiggle = 0;
         const sp = m.speed * 1.8;
-        m.x = Math.max(12, Math.min(W - 12, m.x + Math.cos(m.angle) * sp * dt));
-        m.y = Math.max(a.wallH + 6, Math.min(H - 12, m.y + Math.sin(m.angle) * sp * dt));
+        m.vx = Math.cos(m.angle) * sp;
+        m.vy = Math.sin(m.angle) * sp;
+        m.x = Math.max(12, Math.min(W - 12, m.x + m.vx * dt));
+        m.y = Math.max(a.wallH + 6, Math.min(H - 12, m.y + m.vy * dt));
         m.tailPhase += dt * 11;
         return;
       }
@@ -447,7 +580,8 @@ window.DuckyMouseWorld = (function () {
       }
 
       if (bestCrumb) {
-        const arrived = moveToward(m, bestCrumb.x, bestCrumb.y, m.speed * 1.35, dt);
+        m.renderWiggle = 0;
+        const arrived = steerMouse(m, bestCrumb.x, bestCrumb.y, m.speed * 1.35, dt, 0, false, 8.0, 9.0);
         if (arrived || Math.hypot(bestCrumb.x - m.x, bestCrumb.y - m.y) < 7) {
           bestCrumb.active = false;
           scene.spawnDust(bestCrumb.x, bestCrumb.y, '#ffe052');
@@ -484,28 +618,38 @@ window.DuckyMouseWorld = (function () {
       const dist = Math.hypot(dx, dy);
 
       if (dist > 3.5) {
+        m.renderWiggle = 0;
         const sp = m.speed * (m.job === 'burrow' || m.job === 'dj' ? 1.25 : 1.0);
-        moveToward(m, target.x, target.y, sp, dt);
+        steerMouse(m, target.x, target.y, sp, dt, target.angle, m.job !== 'roam', 6.5, 7.5);
       } else {
-        m.x = target.x;
-        m.y = target.y;
+        const settle = 1 - Math.exp(-10 * dt);
+        m.x += (target.x - m.x) * settle;
+        m.y += (target.y - m.y) * settle;
+        m.vx *= Math.max(0, 1 - 10 * dt);
+        m.vy *= Math.max(0, 1 - 10 * dt);
         if (m.job === 'burrow' || m.job === 'dj') {
+          m.x = target.x;
+          m.y = target.y;
+          m.vx = 0;
+          m.vy = 0;
+          m.renderWiggle = 0;
           m.hidden = true;
           holeOccupied[m.holeIdx % 4] = true;
           return;
         }
-        m.angle = lerpAngle(m.angle, target.angle, Math.min(1, 8 * dt));
+        m.angle = lerpAngle(m.angle, target.angle, 1 - Math.exp(-8 * dt));
 
         if (m.job === 'chef') {
           m.role = 'chef';
-          m.angle = target.angle + Math.sin(simTime * 7.5) * 0.22;
+          m.renderWiggle = Math.sin(simTime * 7.0) * 0.18;
           m.tailPhase += dt * 5;
         } else if (m.job === 'fridge') {
           m.role = (m.fridgePhase === 'steal' && m.fridgeTimer > 1.8) ? 'normal' : 'cheese';
-          m.angle = target.angle + Math.sin(simTime * 6) * 0.16;
+          m.renderWiggle = Math.sin(simTime * 5.8) * 0.14;
           m.tailPhase += dt * 6;
         } else if (m.job === 'remote') {
           m.role = 'remote';
+          m.renderWiggle = 0;
           m.remoteTimer -= dt;
           if (m.remoteTimer <= 0) {
             m.remoteTimer = 2.4 + Math.random() * 2.5;
@@ -514,8 +658,8 @@ window.DuckyMouseWorld = (function () {
           m.tailPhase += dt * 4;
         } else if (m.job === 'chew-sofa' || m.job === 'chew-chair' || m.job === 'chew-curtain') {
           m.role = 'chew';
-          m.angle = target.angle + Math.sin(simTime * 15 + m.id) * 0.18;
-          m.tailPhase += dt * 10;
+          m.renderWiggle = Math.sin(simTime * 13 + m.id) * 0.15;
+          m.tailPhase += dt * 9;
           m.chewTimer -= dt;
           if (m.chewTimer <= 0) {
             m.chewTimer = 0.55 + Math.random() * 0.45;
@@ -523,6 +667,7 @@ window.DuckyMouseWorld = (function () {
             scene.spawnDust(m.x + Math.cos(target.angle) * 7, m.y + Math.sin(target.angle) * 7, col);
           }
         } else {
+          m.renderWiggle = 0;
           m.tailPhase += dt * 3;
         }
       }
@@ -546,6 +691,8 @@ window.DuckyMouseWorld = (function () {
             m.hidden = false;
             m.x = hl.exitX;
             m.y = hl.exitY;
+            m.vx = 0;
+            m.vy = 0;
             m.angle = Math.atan2(a.rug.cy - hl.exitY, a.rug.cx - hl.exitX);
             scene.spawnDust(hl.exitX, hl.exitY, '#e8d4a8');
           }
@@ -571,6 +718,7 @@ window.DuckyMouseWorld = (function () {
         }
       }
       beatPulse = Math.max(0, beatPulse - dt * 3.8);
+      smoothPulse += (beatPulse - smoothPulse) * (1 - Math.exp(-8.5 * dt));
 
       // Update DJ Wall + Speaker haul-in / active / return-to-left state machine!
       updateDjRigAndCrew(dt, dancing);
@@ -582,6 +730,7 @@ window.DuckyMouseWorld = (function () {
 
       let chefAtStove = false;
       let anyMouseNearFridge = false;
+      let anyMovingFast = false;
 
       for (let i = 0; i < mice.length; i++) {
         const m = mice[i];
@@ -593,30 +742,25 @@ window.DuckyMouseWorld = (function () {
         if (dancing) {
           if (m.role === 'chew') m.role = 'normal';
 
-          computeMouseDanceTarget(m, i, mice.length, currentMove, danceTime, beatPulse, danceTarget);
-          const dx = danceTarget.x - m.x;
-          const dy = danceTarget.y - m.y;
-          const dist = Math.hypot(dx, dy);
+          computeMouseDanceTarget(m, i, mice.length, currentMove, danceTime, smoothPulse, danceTarget);
+          const maxSp = 54 + smoothPulse * 10;
+          steerMouse(m, danceTarget.x, danceTarget.y, maxSp, dt, danceTarget.angle, danceTarget.useAngle, 6.2, 8.2);
 
-          // Noticeably slower, smoother, natural running speed when gathering to dance!
-          if (dist > 2.0) {
-            const sp = Math.min(58, dist * 1.85 + 24 + beatPulse * 8);
-            m.angle = lerpAngle(m.angle, Math.atan2(dy, dx), Math.min(1, 8.5 * dt));
-            m.x += (dx / dist) * Math.min(dist, sp * dt);
-            m.y += (dy / dist) * Math.min(dist, sp * dt);
-          } else if (danceTarget.useAngle) {
-            m.angle = lerpAngle(m.angle, danceTarget.angle, Math.min(1, 8 * dt));
-          }
-
+          // Pure visual dance sway — never mutates physics m.angle so turns & reversals stay silky!
           if (!m.isBaladiStar || currentMove !== 'Baladi') {
-            m.angle += Math.sin(danceTime * 10 + i) * 0.12 * dt * 10;
+            m.renderWiggle = Math.sin(danceTime * 7.5 + i * 1.1) * 0.11;
+          } else {
+            m.renderWiggle = 0;
           }
-          m.tailPhase += dt * (9 + beatPulse * 8);
+          m.tailPhase += dt * (4.0 + smoothPulse * 5.0);
         } else {
           updateCalmMouse(m, dt, cursor);
         }
 
         if (!m.hidden) {
+          if (Math.hypot(m.vx, m.vy) > 6) {
+            anyMovingFast = true;
+          }
           if (m.job === 'chef' && !dancing && Math.hypot(m.x - a.stove.standX, m.y - a.stove.standY) < 16) {
             chefAtStove = true;
           }
@@ -634,7 +778,7 @@ window.DuckyMouseWorld = (function () {
       });
       scene.update(dt);
 
-      return dancing;
+      return dancing || djRig.state !== 'hidden-left' || anyMovingFast;
     }
 
     function drawMiceLayer(ctx, dancing) {
@@ -655,16 +799,17 @@ window.DuckyMouseWorld = (function () {
         }
 
         const tailBit = Math.sin(m.tailPhase) > 0 ? 1 : 0;
-        Renderer.drawMouse(ctx, m.x, m.y, m.size, m.angle, m.palette, m.role, tailBit);
+        const drawAngle = m.angle + (m.renderWiggle || 0);
+        Renderer.drawMouse(ctx, m.x, m.y, m.size, drawAngle, m.palette, m.role, tailBit);
       }
 
-      // Upright Baladi Star Mouse — MATCHED SIZE (12.5 instead of 19!) matching all the other mice!
+      // Upright Baladi Star Mouse — MATCHED SIZE (constant crisp size 13 + smooth vertical beat bounce!)
       if (starToDrawLast) {
         Renderer.drawBaladiMouse(
           ctx,
           starToDrawLast.x,
-          starToDrawLast.y,
-          12.5 + beatPulse * 0.6,
+          starToDrawLast.y - smoothPulse * 1.6,
+          13,
           baladiPhase,
           starToDrawLast.palette
         );
