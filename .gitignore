@@ -1,0 +1,14 @@
+# Dependencies & packaged binaries (too large for GitHub; rebuild with npm install + npm run package)
+node_modules/
+**/node_modules/
+ducky/dist/
+dist/
+
+# Temporary logs & OS metadata
+*.log
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Generated verification & preview screenshots
+ducky/screenshots/
